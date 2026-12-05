@@ -191,7 +191,8 @@ class OrderController extends Controller
                 } else {
                     (new CodeCraftOrderPusherService())->pushOrderToApi($order);
                 }
-                if (strtolower($order->network) === 'telecel' && Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
+                if (Setting::get('skanka5_telecel_order_pusher_enabled', 1)
+                    && in_array(strtolower($order->network), ['telecel', 'ishare'], true)) {
                     (new Skanka5OrderPusherTelecelService())->pushOrderToApi($order);
                 }
             } else {

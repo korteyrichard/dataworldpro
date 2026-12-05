@@ -7,6 +7,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\OrderPusherService;
 use App\Services\OrderStatusSyncService;
+use App\Services\Skanka5OrderPusherTelecelService;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -119,4 +120,59 @@ test('failed Jaybart pusher status sync uses the configured base URL and API key
         && $request->hasHeader('x-api-key', 'test-api-key')
         && $request['transaction_id'] === 'jaybart-failed-123');
     expect($order->fresh()->order_pusher_status)->toBe('success');
+});
+
+test('Skanka5 submits iShare orders to Tskconnect as ISHARE batches', function () {
+    config([
+        'services.skanka5.base_url' => 'https://tsk05.test/v1',
+        'services.skanka5.api_key' => 'test-api-key',
+    ]);
+
+    $user = User::factory()->create();
+    $product = Product::create([
+        'name' => 'iShare 5GB',
+        'network' => 'Ishare',
+        'product_type' => 'customer_product',
+        'expiry' => 'non expiry',
+    ]);
+    $variant = ProductVariant::create([
+        'product_id' => $product->id,
+        'price' => 10,
+        'quantity' => '5GB',
+        'status' => 'IN STOCK',
+        'variant_attributes' => ['size' => '5GB'],
+    ]);
+    $order = Order::create([
+        'user_id' => $user->id,
+        'total' => 10,
+        'network' => 'Ishare',
+        'beneficiary_number' => '0241234567',
+    ]);
+    $order->products()->attach($product->id, [
+        'quantity' => 1,
+        'price' => 10,
+        'beneficiary_number' => '0241234567',
+        'product_variant_id' => $variant->id,
+    ]);
+
+    Http::fake([
+        '*' => Http::response([
+            'success' => true,
+            'data' => ['entries' => [['number' => '0241234567', 'allocationGB' => 5]]],
+        ], 201),
+    ]);
+
+    expect((new Skanka5OrderPusherTelecelService())->pushOrderToApi($order))->toBeTrue();
+
+    Http::assertSent(fn (Request $request) => $request->method() === 'POST'
+        && $request->url() === 'https://tsk05.test/v1/orders'
+        && $request->hasHeader('Authorization', 'Bearer test-api-key')
+        && $request->hasHeader('Idempotency-Key', "DWP-ORDER-{$order->id}")
+        && $request['network'] === 'ISHARE'
+        && $request['entries'] === [[
+            'number' => '0241234567',
+            'allocationGB' => 5.0,
+        ]]);
+    expect($order->fresh()->reference_id)->toBe("DWP-ORDER-{$order->id}")
+        ->and($order->fresh()->order_pusher_status)->toBe('success');
 });

@@ -36,10 +36,9 @@ class OrderStatusSyncService
             } elseif (in_array(strtolower($order->network), ['telecel', 'ishare', 'bigtime', 'at'])) {
                 $this->syncCodeCraftOrderStatus($order);
                 
-                // Also try Skanka5 Telecel if enabled and it's a Telecel order
-                if (strtolower($order->network) === 'telecel' && (bool) \App\Models\Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
-                    $skanka5TelecelSync = new Skanka5OrderStatusSyncTelecelService();
-                    $skanka5TelecelSync->syncSingleOrderStatus($order);
+                if (in_array(strtolower($order->network), ['telecel', 'ishare'], true)
+                    && (bool) \App\Models\Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
+                    (new Skanka5OrderStatusSyncTelecelService())->syncSingleOrderStatus($order);
                 }
             }
         } catch (\Exception $e) {
@@ -72,10 +71,9 @@ class OrderStatusSyncService
                 } elseif (in_array(strtolower($order->network), ['telecel', 'ishare', 'bigtime'])) {
                     $this->syncCodeCraftOrderStatus($order);
                     
-                    // Also try Skanka5 Telecel if enabled and it's a Telecel order
-                    if (strtolower($order->network) === 'telecel' && (bool) \App\Models\Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
-                        $skanka5TelecelSync = new Skanka5OrderStatusSyncTelecelService();
-                        $skanka5TelecelSync->syncSingleOrderStatus($order);
+                    if (in_array(strtolower($order->network), ['telecel', 'ishare'], true)
+                        && (bool) \App\Models\Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
+                        (new Skanka5OrderStatusSyncTelecelService())->syncSingleOrderStatus($order);
                     }
                 }
             } catch (\Exception $e) {

@@ -304,9 +304,8 @@ class OrdersController extends Controller
                             $codeCraftOrderPusher->pushOrderToApi($order);
                             Log::info('Order pushed to CodeCraft API (fallback)', ['orderId' => $order->id]);
                         }
-                        if (strtolower($order->network) === 'telecel' && $skanka5TelecelEnabled) {
-                            $skanka5TelecelOrderPusher = new Skanka5OrderPusherTelecelService();
-                            $skanka5TelecelOrderPusher->pushOrderToApi($order);
+                        if ($skanka5TelecelEnabled && in_array(strtolower($order->network), ['telecel', 'ishare'], true)) {
+                            (new Skanka5OrderPusherTelecelService())->pushOrderToApi($order);
                         }
                     } else {
                         Log::info('No enabled order pusher for network', ['orderId' => $order->id, 'network' => $order->network]);

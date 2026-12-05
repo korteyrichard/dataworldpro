@@ -177,11 +177,14 @@ class JescoOrderStatusSyncService
             'pending' => 'processing',
             'processing' => 'processing', 
             'completed' => 'completed',
+            'delivered' => 'completed',
+            'successful' => 'completed',
+            'processed' => 'completed',
             'failed' => 'cancelled',
             'cancelled' => 'cancelled'
         ];
 
-        $lowercaseStatus = strtolower($externalStatus);
+        $lowercaseStatus = strtolower(trim($externalStatus));
         $mappedStatus = $statusMap[$lowercaseStatus] ?? null;
         
         Log::info('Jesco Status mapping result', [

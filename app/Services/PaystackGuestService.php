@@ -304,9 +304,10 @@ class PaystackGuestService
                     (new CodeCraftOrderPusherService())->pushOrderToApi($order);
                     \Log::info('Order pushed to CodeCraft API', ['orderId' => $order->id, 'network' => $order->network]);
                 }
-                if (strtolower($order->network) === 'telecel' && (bool) Setting::get('skanka5_telecel_order_pusher_enabled', 1)) {
+                if ((bool) Setting::get('skanka5_telecel_order_pusher_enabled', 1)
+                    && in_array(strtolower($order->network), ['telecel', 'ishare'], true)) {
                     (new Skanka5OrderPusherTelecelService())->pushOrderToApi($order);
-                    \Log::info('Order pushed to Skanka5 Telecel API', ['orderId' => $order->id, 'network' => $order->network]);
+                    \Log::info('Order pushed to Skanka5 API', ['orderId' => $order->id, 'network' => $order->network]);
                 }
             } else {
                 \Log::info('No enabled order pusher for network', ['orderId' => $order->id, 'network' => $order->network]);

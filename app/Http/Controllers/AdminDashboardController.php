@@ -216,7 +216,9 @@ class AdminDashboardController extends Controller
             return $order;
         });
 
-        $dailyTotalSales = Order::whereDate('created_at', today())->sum('total');
+        $dailyTotalSales = Order::whereDate('created_at', today())
+            ->where('status', '!=', 'cancelled')
+            ->sum('total');
 
         return Inertia::render('Admin/Orders', [
             'orders' => $paginatedOrders,
