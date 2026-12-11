@@ -17,6 +17,7 @@ use App\Http\Controllers\TermsController;
 use App\Http\Controllers\AgentController;
 use App\Http\Controllers\ShopController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\Api\NumberVerificationController;
 
 Route::get('/', function () {
     return Inertia::render('welcome');
@@ -44,6 +45,7 @@ Route::get('/upgrade-to-agent', [AgentController::class, 'showUpgrade'])->name('
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::post('/dashboard/verify-number', [NumberVerificationController::class, 'verify'])->name('dashboard.verify-number');
     Route::get('/dashboard/wallet', [WalletController::class, 'index'])->name('dashboard.wallet');
     Route::get('/dashboard/joinUs', [JoinUsController::class, 'index'])->name('dashboard.joinUs');
     Route::get('/dashboard/orders', [OrdersController::class, 'index'])->name('dashboard.orders');

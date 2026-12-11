@@ -45,6 +45,18 @@ interface Alert {
   is_active: boolean;
 }
 
+interface NumberVerification {
+  number: string;
+  network: string;
+  status: 'checking' | 'verified' | 'not_verified' | 'error';
+  allowed?: boolean;
+  checks?: {
+    verified_number: boolean;
+    previous_order: boolean;
+  };
+  message?: string;
+}
+
 interface DashboardProps extends PageProps {
   cartCount: number;
   cartItems: CartItem[];
@@ -77,6 +89,7 @@ export default function Dashboard({ auth }: DashboardProps) {
   const [selectedNetwork, setSelectedNetwork] = useState('MTN');
   const [orderType, setOrderType] = useState<'excel' | 'bulk' | 'single'>('single');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [numberVerification, setNumberVerification] = useState<NumberVerification | null>(null);
   const [bundleSize, setBundleSize] = useState('');
   const [bulkNumbers, setBulkNumbers] = useState('');
   const [excelFile, setExcelFile] = useState<File | null>(null);
@@ -146,8 +159,61 @@ export default function Dashboard({ auth }: DashboardProps) {
   const handleNetworkChange = (networkId: string) => {
     setSelectedNetwork(networkId);
     setBundleSize(''); // Reset bundle size when network changes
+    setNumberVerification(null);
     fetchBundleSizes(networkId);
   };
+
+  const requiresNumberVerification = ['MTN', 'MTN_EXPRESS'].includes(selectedNetwork);
+
+  useEffect(() => {
+    if (!requiresNumberVerification || !/^\d{10}$/.test(phoneNumber)) {
+      setNumberVerification(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const number = phoneNumber;
+    const network = selectedNetwork;
+
+    setNumberVerification({ number, network, status: 'checking' });
+
+    fetch(route('dashboard.verify-number'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+      },
+      body: JSON.stringify({ beneficiary_number: number, network }),
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.message || 'Could not verify this number.');
+        }
+        setNumberVerification({
+          number,
+          network,
+          status: result.checks.verified_number ? 'verified' : 'not_verified',
+          allowed: result.allowed,
+          checks: result.checks,
+          message: result.message,
+        });
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        setNumberVerification({
+          number,
+          network,
+          status: 'error',
+          message: error instanceof Error ? error.message : 'Could not verify this number.',
+        });
+      });
+
+    return () => controller.abort();
+  }, [phoneNumber, selectedNetwork, requiresNumberVerification]);
 
   // Fetch initial bundle sizes for default network
   useEffect(() => {
@@ -238,6 +304,16 @@ export default function Dashboard({ auth }: DashboardProps) {
 
   const handleAddSingle = () => {
     if (!phoneNumber || !bundleSize) return;
+
+    const currentVerification = numberVerification?.number === phoneNumber &&
+      numberVerification.network === selectedNetwork
+      ? numberVerification
+      : null;
+
+    if (requiresNumberVerification && (!currentVerification || currentVerification.status === 'checking' || !currentVerification.allowed)) {
+      showErrorAlert(currentVerification?.message || 'Please wait for the number verification check to complete.');
+      return;
+    }
     
     // Check if phone number already exists in cart
     const existingCartItem = cartItems.find(item => item.beneficiary_number === phoneNumber);
@@ -751,6 +827,26 @@ export default function Dashboard({ auth }: DashboardProps) {
                     {phoneNumber && phoneNumber.length !== 10 && (
                       <p className="text-red-500 text-xs mt-1">Phone number must be exactly 10 digits</p>
                     )}
+                    {requiresNumberVerification && phoneNumber.length === 10 && numberVerification?.number === phoneNumber && numberVerification.network === selectedNetwork && (
+                      <p
+                        role="status"
+                        className={`text-xs mt-1 ${
+                          numberVerification.status === 'verified'
+                            ? 'text-green-600 dark:text-green-400'
+                            : numberVerification.status === 'checking'
+                              ? 'text-gray-500 dark:text-gray-400'
+                              : 'text-red-500'
+                        }`}
+                      >
+                        {numberVerification.status === 'checking'
+                          ? 'Checking number...'
+                          : numberVerification.status === 'verified'
+                            ? numberVerification.checks?.previous_order === false
+                              ? 'Verified, but this number must have placed an order before.'
+                              : 'Number verified.'
+                            : numberVerification.message || 'Number could not be verified.'}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-sm font-medium mb-2">Bundle Size (GB)</label>
@@ -774,7 +870,18 @@ export default function Dashboard({ auth }: DashboardProps) {
                   </div>
                   <Button 
                     onClick={handleAddSingle}
-                    disabled={!phoneNumber || phoneNumber.length !== 10 || !bundleSize || isProcessing}
+                    disabled={
+                      !phoneNumber ||
+                      phoneNumber.length !== 10 ||
+                      !bundleSize ||
+                      isProcessing ||
+                      (requiresNumberVerification && (
+                        numberVerification?.number !== phoneNumber ||
+                        numberVerification.network !== selectedNetwork ||
+                        numberVerification.status === 'checking' ||
+                        !numberVerification.allowed
+                      ))
+                    }
                     className={`w-full ${getNetworkButtonColors(selectedNetwork)} text-white`}
                   >
                     Add to Cart

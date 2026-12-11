@@ -321,7 +321,7 @@ BIGTIME: 8`}
                                 <strong>POST</strong> /api/v1/verify-number
                             </p>
                             <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-                                Check whether a number is currently allowed to receive an order. Requires an API token. MTN checks use the active verified-number and previous-order restrictions; other networks are allowed by these restrictions.
+                                Check whether a number is currently allowed to receive an order. Requires an API token. For MTN and MTN Express, an existing order also satisfies the verified-number restriction; other networks are allowed by these restrictions.
                             </p>
                             <pre className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto mb-2">
 {`{

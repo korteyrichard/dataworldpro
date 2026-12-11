@@ -10,9 +10,13 @@ use App\Models\Setting;
 use App\Models\UserShop;
 use App\Models\VerifiedNumber;
 use App\Models\UnverifiedNumber;
+use App\Models\User;
+use App\Services\CommissionService;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AdminController extends Controller
 {
@@ -39,7 +43,7 @@ class AdminController extends Controller
         ]);
     }
 
-    public function processWithdrawal(Request $request, Withdrawal $withdrawal)
+    public function processWithdrawal(Request $request, Withdrawal $withdrawal, CommissionService $commissionService)
     {
         $request->validate([
             'action' => 'required|in:approve,reject',
@@ -50,34 +54,43 @@ class AdminController extends Controller
             return redirect()->route('home')->with('error', 'Access denied');
         }
 
-        if ($withdrawal->status !== 'pending') {
+        try {
+            $processed = DB::transaction(function () use ($request, $withdrawal, $commissionService) {
+                User::whereKey($withdrawal->agent_id)->lockForUpdate()->firstOrFail();
+                $lockedWithdrawal = Withdrawal::whereKey($withdrawal->id)->lockForUpdate()->firstOrFail();
+
+                if ($lockedWithdrawal->status !== 'pending') {
+                    return false;
+                }
+
+                if ($request->action === 'approve') {
+                    $commissionService->processWithdrawal(
+                        $lockedWithdrawal->agent_id,
+                        (float) $lockedWithdrawal->amount
+                    );
+                }
+
+                $lockedWithdrawal->update([
+                    'status' => $request->action === 'approve' ? 'approved' : 'rejected',
+                    'notes' => $request->notes,
+                    'processed_at' => now()
+                ]);
+
+                return true;
+            });
+        } catch (ValidationException $exception) {
+            return redirect()->back()->with('error', $exception->errors()['amount'][0] ?? 'Withdrawal could not be processed.');
+        }
+
+        if (!$processed) {
             return redirect()->back()->with('error', 'Withdrawal already processed');
         }
 
         if ($request->action === 'approve') {
-            // The total amount to deduct from available balance should be the withdrawal amount
-            // The fee is deducted from the withdrawal amount, not added to it
-            $totalToDeduct = $withdrawal->amount;
-            
-            // Mark commissions as withdrawn based on the actual withdrawal amount
-            $this->markCommissionsAsWithdrawn($withdrawal->agent_id, $totalToDeduct);
-
-            $withdrawal->update([
-                'status' => 'approved',
-                'notes' => $request->notes,
-                'processed_at' => now()
-            ]);
-
             return redirect()->back()->with('success', 'Withdrawal approved successfully. Agent will receive ₵' . number_format($withdrawal->net_amount, 2));
-        } else {
-            $withdrawal->update([
-                'status' => 'rejected',
-                'notes' => $request->notes,
-                'processed_at' => now()
-            ]);
-
-            return redirect()->back()->with('success', 'Withdrawal rejected successfully.');
         }
+
+        return redirect()->back()->with('success', 'Withdrawal rejected successfully.');
     }
 
     private function markCommissionsAsWithdrawn(int $agentId, float $totalAmount): void

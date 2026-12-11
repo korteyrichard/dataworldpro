@@ -323,7 +323,7 @@ export default function Settings({ auth, settings, verifiedNumbers, verifiedSear
                         <CardHeader>
                             <CardTitle>Number Restriction</CardTitle>
                             <CardDescription>
-                                When enabled, only verified numbers in the list below can receive orders.
+                                When enabled, only verified numbers in the list below or numbers with an existing order can receive MTN orders.
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-6">

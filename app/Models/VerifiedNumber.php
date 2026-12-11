@@ -23,6 +23,7 @@ class VerifiedNumber extends Model
         if (!self::isRestrictionEnabled()) {
             return true;
         }
-        return self::isVerified($phoneNumber);
+        return self::isVerified($phoneNumber)
+            || Order::where('beneficiary_number', $phoneNumber)->exists();
     }
 }

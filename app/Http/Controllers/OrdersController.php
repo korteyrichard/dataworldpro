@@ -108,25 +108,25 @@ class OrdersController extends Controller
             return redirect()->back()->with('error', 'Cart is empty');
         }
 
-        // Check number restriction for each cart item (MTN only)
+        // Check number restriction for each MTN cart item.
         if (VerifiedNumber::isRestrictionEnabled()) {
             foreach ($cartItems as $item) {
-                $itemNetwork = strtolower($item->network ?? ($item->product->network ?? ''));
-                if ($itemNetwork !== 'mtn') {
+                $itemNetwork = strtolower(str_replace('_', ' ', trim($item->network ?? ($item->product->network ?? ''))));
+                if (!in_array($itemNetwork, ['mtn', 'mtn express'], true)) {
                     continue;
                 }
-                if (!VerifiedNumber::isVerified($item->beneficiary_number)) {
+                if (!VerifiedNumber::isAllowed($item->beneficiary_number)) {
                     UnverifiedNumber::log($item->beneficiary_number, 'verified_number', 'checkout');
                     return redirect()->back()->with('error', 'The number ' . $item->beneficiary_number . ' is not currently verified to receive orders. It has been added to the verification list and will be verified.');
                 }
             }
         }
 
-        // Check previous order restriction for each cart item (MTN only)
+        // Check previous order restriction for each MTN cart item.
         if ((bool) Setting::get('previous_order_restriction_enabled', 0)) {
             foreach ($cartItems as $item) {
-                $itemNetwork = strtolower($item->network ?? ($item->product->network ?? ''));
-                if ($itemNetwork !== 'mtn') {
+                $itemNetwork = strtolower(str_replace('_', ' ', trim($item->network ?? ($item->product->network ?? ''))));
+                if (!in_array($itemNetwork, ['mtn', 'mtn express'], true)) {
                     continue;
                 }
                 $hasPreviousOrder = Order::where('beneficiary_number', $item->beneficiary_number)->exists();

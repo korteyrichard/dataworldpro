@@ -8,8 +8,11 @@ use App\Models\AgentProduct;
 use App\Models\ReferralCommission;
 use App\Models\Referral;
 use App\Models\Setting;
+use App\Models\User;
+use App\Models\Withdrawal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CommissionService
 {
@@ -132,6 +135,10 @@ class CommissionService
             ->where('status', 'available')
             ->sum(DB::raw('referral_amount - withdrawn_amount'));
 
+        $pendingWithdrawals = Withdrawal::where('agent_id', $agentId)
+            ->where('status', 'pending')
+            ->sum('amount');
+
         // Calculate withdrawn balance from commissions
         $withdrawnCommissions = Commission::where('agent_id', $agentId)
             ->sum('withdrawn_amount');
@@ -147,7 +154,7 @@ class CommissionService
         return [
             'total_sales' => (float) ($totalSales ?? 0),
             'pending_commissions' => (float) ($pendingCommissions ?? 0),
-            'available_balance' => (float) (($availableCommissions ?? 0) + ($availableReferrals ?? 0)),
+            'available_balance' => max(0, (float) (($availableCommissions ?? 0) + ($availableReferrals ?? 0)) - (float) $pendingWithdrawals),
             'withdrawn_balance' => (float) (($withdrawnCommissions ?? 0) + ($withdrawnReferrals ?? 0)),
             'referral_earnings' => (float) ($referralEarnings ?? 0)
         ];
@@ -155,47 +162,87 @@ class CommissionService
 
     public function processWithdrawal(int $agentId, float $amount): void
     {
-        $remainingAmount = $amount;
-        
-        // First, withdraw from available commissions
-        $availableCommissions = Commission::where('agent_id', $agentId)
-            ->where('status', 'available')
-            ->whereRaw('(commission_amount * quantity) > withdrawn_amount')
-            ->orderBy('available_at')
-            ->get();
-        
-        foreach ($availableCommissions as $commission) {
-            if ($remainingAmount <= 0) break;
-            
-            $totalCommission = $commission->commission_amount * $commission->quantity;
-            $availableFromCommission = $totalCommission - $commission->withdrawn_amount;
-            
-            if ($availableFromCommission > 0) {
-                $withdrawFromThis = min($remainingAmount, $availableFromCommission);
-                $commission->increment('withdrawn_amount', $withdrawFromThis);
-                $remainingAmount -= $withdrawFromThis;
-            }
+        if ($amount <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => 'The withdrawal amount must be greater than zero.',
+            ]);
         }
-        
-        // Then, withdraw from available referral commissions
-        if ($remainingAmount > 0) {
-            $availableReferrals = ReferralCommission::where('referrer_id', $agentId)
+
+        DB::transaction(function () use ($agentId, $amount) {
+            User::whereKey($agentId)->lockForUpdate()->firstOrFail();
+
+            $remainingCents = $this->toCents($amount);
+            $deductions = [];
+
+            $commissions = Commission::where('agent_id', $agentId)
+                ->where('status', 'available')
+                ->whereRaw('(commission_amount * quantity) > withdrawn_amount')
+                ->orderBy('available_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($commissions as $commission) {
+                if ($remainingCents <= 0) {
+                    break;
+                }
+
+                $totalCents = $this->toCents($commission->commission_amount) * $commission->quantity;
+                $availableCents = max(0, $totalCents - $this->toCents($commission->withdrawn_amount));
+                $deductCents = min($remainingCents, $availableCents);
+
+                if ($deductCents > 0) {
+                    $deductions[] = [$commission, $deductCents, $totalCents];
+                    $remainingCents -= $deductCents;
+                }
+            }
+
+            $referralCommissions = ReferralCommission::where('referrer_id', $agentId)
                 ->where('status', 'available')
                 ->whereRaw('referral_amount > withdrawn_amount')
                 ->orderBy('available_at')
+                ->orderBy('id')
+                ->lockForUpdate()
                 ->get();
-            
-            foreach ($availableReferrals as $referralCommission) {
-                if ($remainingAmount <= 0) break;
-                
-                $availableFromReferral = $referralCommission->referral_amount - $referralCommission->withdrawn_amount;
-                
-                if ($availableFromReferral > 0) {
-                    $withdrawFromThis = min($remainingAmount, $availableFromReferral);
-                    $referralCommission->increment('withdrawn_amount', $withdrawFromThis);
-                    $remainingAmount -= $withdrawFromThis;
+
+            foreach ($referralCommissions as $referralCommission) {
+                if ($remainingCents <= 0) {
+                    break;
+                }
+
+                $totalCents = $this->toCents($referralCommission->referral_amount);
+                $availableCents = max(0, $totalCents - $this->toCents($referralCommission->withdrawn_amount));
+                $deductCents = min($remainingCents, $availableCents);
+
+                if ($deductCents > 0) {
+                    $deductions[] = [$referralCommission, $deductCents, $totalCents];
+                    $remainingCents -= $deductCents;
                 }
             }
-        }
+
+            if ($remainingCents > 0) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Insufficient commission balance for this withdrawal. The request remains pending.',
+                ]);
+            }
+
+            foreach ($deductions as [$commission, $deductCents, $totalCents]) {
+                $withdrawnCents = $this->toCents($commission->withdrawn_amount) + $deductCents;
+                $commission->update([
+                    'withdrawn_amount' => $this->fromCents($withdrawnCents),
+                    'status' => $withdrawnCents >= $totalCents ? 'withdrawn' : 'available',
+                ]);
+            }
+        });
+    }
+
+    private function toCents(float|int|string $amount): int
+    {
+        return (int) round((float) $amount * 100);
+    }
+
+    private function fromCents(int $amount): string
+    {
+        return number_format($amount / 100, 2, '.', '');
     }
 }

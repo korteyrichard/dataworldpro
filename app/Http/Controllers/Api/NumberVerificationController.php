@@ -18,18 +18,29 @@ class NumberVerificationController extends Controller
 
         $number = $validated['beneficiary_number'];
         $network = $validated['network'];
-        $isMtn = strtolower($network) === 'mtn';
+        $normalizedNetwork = strtolower(str_replace('_', ' ', trim($network)));
+        $isMtn = in_array($normalizedNetwork, ['mtn', 'mtn express'], true);
 
         $checks = [
             'verified_number' => !$isMtn || VerifiedNumber::isAllowed($number),
-            'previous_order' => !$isMtn || PreviousOrderRestrictionService::isAllowed($number, $network),
+            'previous_order' => !$isMtn || PreviousOrderRestrictionService::isAllowed($number, 'mtn'),
         ];
+        $failures = [];
+        if (!$checks['verified_number']) {
+            $failures[] = 'This number is not currently verified.';
+        }
+        if (!$checks['previous_order']) {
+            $failures[] = 'This number must have placed an order before.';
+        }
 
         return response()->json([
             'allowed' => !in_array(false, $checks, true),
             'beneficiary_number' => $number,
             'network' => $network,
             'checks' => $checks,
+            'message' => $failures
+                ? implode(' ', $failures)
+                : 'This number can receive orders.',
         ]);
     }
 }

@@ -19,7 +19,8 @@ class PreviousOrderRestrictionService
 
     public static function isAllowed(string $beneficiaryNumber, string $network = ''): bool
     {
-        if (strtolower($network) !== 'mtn') {
+        $normalizedNetwork = strtolower(str_replace('_', ' ', trim($network)));
+        if (!in_array($normalizedNetwork, ['mtn', 'mtn express'], true)) {
             return true;
         }
 

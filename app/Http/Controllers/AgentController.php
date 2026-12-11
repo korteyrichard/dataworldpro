@@ -7,12 +7,14 @@ use App\Models\Commission;
 use App\Models\Product;
 use App\Models\ReferralCommission;
 use App\Models\Withdrawal;
+use App\Models\User;
 use App\Models\Setting;
 use App\Services\AgentService;
 use App\Services\CommissionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AgentController extends Controller
 {
@@ -138,34 +140,34 @@ class AgentController extends Controller
         ]);
 
         $user = Auth::user();
-        $stats = $this->commissionService->getAgentStats($user->id);
 
-        // Calculate withdrawal fee (2%)
-        $withdrawalFee = $request->amount * 0.02;
-        $netAmount = $request->amount - $withdrawalFee;
+        return DB::transaction(function () use ($request, $user) {
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $stats = $this->commissionService->getAgentStats($user->id);
 
-        if ($request->amount > $stats['available_balance']) {
-            return redirect()->back()->withErrors([
-                'amount' => 'Insufficient balance. Available: ₵' . number_format($stats['available_balance'], 2)
+            if ($request->amount > $stats['available_balance']) {
+                return redirect()->back()->withErrors([
+                    'amount' => 'Insufficient balance. Available: ₵' . number_format($stats['available_balance'], 2)
+                ]);
+            }
+
+            $withdrawalFee = $request->amount * 0.02;
+            $netAmount = $request->amount - $withdrawalFee;
+
+            $withdrawal = Withdrawal::create([
+                'agent_id' => $user->id,
+                'amount' => $request->amount,
+                'phone_number' => $request->phone_number,
+                'network' => $request->network,
+                'mobile_money_name' => $request->mobile_money_name,
+                'withdrawal_fee' => $withdrawalFee,
+                'net_amount' => $netAmount,
+                'status' => 'pending',
+                'withdrawal_type' => 'mobile_money'
             ]);
-        }
 
-        // Process the withdrawal from commissions (only deduct the withdrawal amount)
-        // $this->commissionService->processWithdrawal($user->id, $request->amount);
-
-        $withdrawal = Withdrawal::create([
-            'agent_id' => $user->id,
-            'amount' => $request->amount,
-            'phone_number' => $request->phone_number,
-            'network' => $request->network,
-            'mobile_money_name' => $request->mobile_money_name,
-            'withdrawal_fee' => $withdrawalFee,
-            'net_amount' => $netAmount,
-            'status' => 'pending',
-            'withdrawal_type' => 'mobile_money'
-        ]);
-
-        return redirect()->back()->with('success', 'Withdrawal request submitted successfully. You will receive ₵' . number_format($withdrawal->net_amount, 2) . ' to ' . $request->network . ' (' . $request->phone_number . ') after approval.');
+            return redirect()->back()->with('success', 'Withdrawal request submitted successfully. You will receive ₵' . number_format($withdrawal->net_amount, 2) . ' to ' . $request->network . ' (' . $request->phone_number . ') after approval.');
+        });
     }
 
     public function requestWalletWithdrawal(Request $request)
@@ -177,36 +179,40 @@ class AgentController extends Controller
         ]);
 
         $user = Auth::user();
-        $stats = $this->commissionService->getAgentStats($user->id);
 
-        // Calculate withdrawal fee (2%)
-        $withdrawalFee = $request->amount * 0.02;
-        $netAmount = $request->amount - $withdrawalFee;
+        try {
+            return DB::transaction(function () use ($request, $user) {
+                $lockedUser = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+                $stats = $this->commissionService->getAgentStats($user->id);
 
-        if ($request->amount > $stats['available_balance']) {
-            return redirect()->back()->withErrors([
-                'amount' => 'Insufficient balance. Available: ₵' . number_format($stats['available_balance'], 2)
-            ]);
+                if ($request->amount > $stats['available_balance']) {
+                    return redirect()->back()->withErrors([
+                        'amount' => 'Insufficient balance. Available: ₵' . number_format($stats['available_balance'], 2)
+                    ]);
+                }
+
+                $withdrawalFee = $request->amount * 0.02;
+                $netAmount = $request->amount - $withdrawalFee;
+
+                $this->commissionService->processWithdrawal($user->id, (float) $request->amount);
+                $lockedUser->increment('wallet_balance', $netAmount);
+
+                $withdrawal = Withdrawal::create([
+                    'agent_id' => $user->id,
+                    'amount' => $request->amount,
+                    'withdrawal_fee' => $withdrawalFee,
+                    'net_amount' => $netAmount,
+                    'status' => 'approved',
+                    'withdrawal_type' => 'wallet',
+                    'processed_at' => now(),
+                    'notes' => 'Instant wallet transfer'
+                ]);
+
+                return redirect()->back()->with('success', '₵' . number_format($netAmount, 2) . ' has been transferred to your wallet instantly! (₵' . number_format($withdrawalFee, 2) . ' fee applied)');
+            });
+        } catch (ValidationException $exception) {
+            return redirect()->back()->withErrors($exception->errors());
         }
-
-        // Process the withdrawal from commissions (only deduct the withdrawal amount)
-        $this->commissionService->processWithdrawal($user->id, $request->amount);
-        
-        // Add net amount to wallet (after fee deduction)
-        $user->increment('wallet_balance', $netAmount);
-        
-        $withdrawal = Withdrawal::create([
-            'agent_id' => $user->id,
-            'amount' => $request->amount,
-            'withdrawal_fee' => $withdrawalFee,
-            'net_amount' => $netAmount,
-            'status' => 'approved',
-            'withdrawal_type' => 'wallet',
-            'processed_at' => now(),
-            'notes' => 'Instant wallet transfer'
-        ]);
-
-        return redirect()->back()->with('success', '₵' . number_format($netAmount, 2) . ' has been transferred to your wallet instantly! (₵' . number_format($withdrawalFee, 2) . ' fee applied)');
     }
 
     public function showUpgrade(Request $request)
